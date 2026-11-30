@@ -31,6 +31,16 @@ class MovieSerializer(serializers.ModelSerializer):
         model = Movie
         fields = '__all__'
 
+        # These values come from TMDB and are kept in sync by the
+        # import command, so API clients must not overwrite them.
+        read_only_fields = [
+            "tmdb_id",
+            "rating",
+            "vote_count",
+            "created_at",
+            "updated_at",
+        ]
+
 
 class WatchlistSerializer(serializers.ModelSerializer):
     movie = MovieSerializer(read_only=True)

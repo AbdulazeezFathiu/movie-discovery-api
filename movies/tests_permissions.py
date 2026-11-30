@@ -122,3 +122,66 @@ class MovieWritePermissionTests(APITestCase):
         response = self.client.delete(self.detail_url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertFalse(Movie.objects.filter(id=self.movie.id).exists())
+
+
+class MovieReadOnlyFieldTests(APITestCase):
+    """
+    TMDB-sourced fields cannot be changed through the API,
+    even by staff users.
+    """
+
+    def setUp(self):
+        self.genre = Genre.objects.create(name="Drama")
+
+        self.movie = Movie.objects.create(
+            title="Imported Movie",
+            overview="From TMDB.",
+            runtime=100,
+            original_language="en",
+            tmdb_id=1234,
+            rating=7.5,
+            vote_count=900,
+        )
+
+        self.admin = User.objects.create_user(
+            username="admin",
+            password="StrongPassword123!",
+            is_staff=True,
+        )
+
+        self.client.force_authenticate(user=self.admin)
+
+    def test_tmdb_fields_ignored_on_update(self):
+        response = self.client.patch(
+            f"/api/movies/{self.movie.id}/",
+            {"rating": 10.0, "vote_count": 999999, "tmdb_id": 1},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.movie.refresh_from_db()
+        self.assertEqual(self.movie.rating, 7.5)
+        self.assertEqual(self.movie.vote_count, 900)
+        self.assertEqual(self.movie.tmdb_id, 1234)
+
+    def test_tmdb_fields_ignored_on_create(self):
+        response = self.client.post(
+            "/api/movies/",
+            {
+                "title": "Manual Movie",
+                "overview": "Added by hand.",
+                "runtime": 90,
+                "original_language": "en",
+                "genres": [self.genre.id],
+                "rating": 10.0,
+                "vote_count": 5,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        movie = Movie.objects.get(title="Manual Movie")
+        self.assertEqual(movie.rating, 0.0)
+        self.assertEqual(movie.vote_count, 0)
