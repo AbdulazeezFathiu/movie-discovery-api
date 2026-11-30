@@ -116,6 +116,12 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticatedOrReadOnly",
     ],
+
+    # Search and recommendation endpoints run model inference,
+    # so they are rate limited (see movies/throttles.py).
+    "DEFAULT_THROTTLE_RATES": {
+        "search": os.getenv("SEARCH_RATE_LIMIT", "30/minute"),
+    },
 }
 
 
