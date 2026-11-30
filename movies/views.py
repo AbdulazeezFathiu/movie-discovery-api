@@ -1,7 +1,7 @@
 from django.shortcuts import get_object_or_404
 from django.db.models import Q
 from .nlp.search import natural_language_search
-from rest_framework.decorators import api_view
+from rest_framework.decorators import api_view, permission_classes
 from rest_framework.views import APIView
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
@@ -16,6 +16,7 @@ from .serializers import (
     WatchedMovieSerializer,
 )
 from rest_framework.pagination import PageNumberPagination
+from .permissions import IsAdminOrReadOnly
 from .nlp.semantic_search import semantic_movie_search
 from .nlp.mood import recommend_by_mood, MOOD_DESCRIPTIONS
 from .nlp.personalized import personalized_recommendations
@@ -52,6 +53,7 @@ def welcome(request):
     ),
 )
 @api_view(["GET", "POST"])
+@permission_classes([IsAdminOrReadOnly])
 def movie_list(request):
     # Keep your existing code
     if request.method == 'GET':
@@ -139,6 +141,7 @@ def movie_list(request):
     ),
 )
 @api_view(["GET", "PUT", "PATCH", "DELETE"])
+@permission_classes([IsAdminOrReadOnly])
 def movie_detail(request, pk):
     # Keep your existing code
 
