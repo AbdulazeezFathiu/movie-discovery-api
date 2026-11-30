@@ -701,8 +701,8 @@ class PersonalizedRecommendationView(APIView):
     description=(
         "Combines semantic search (ONNX embeddings, pgvector "
         "HNSW index) with PostgreSQL full-text keyword search. "
-        "Ranking is a weighted sum of the two scores, or "
-        "Reciprocal Rank Fusion with ranking=rrf."
+        "Ranking is Reciprocal Rank Fusion by default, or a "
+        "weighted sum of the two scores with ranking=weighted_sum."
     ),
     parameters=[
         OpenApiParameter(

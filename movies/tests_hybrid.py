@@ -175,9 +175,17 @@ class HybridSearchEndpointTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            response.json()["ranking_method"], "weighted_sum"
+        self.assertEqual(response.json()["ranking_method"], "rrf")
+        self.assertEqual(response.json()["weights"], {"k": 60})
+
+    @patch("movies.views.hybrid_movie_search", return_value=[])
+    def test_weighted_sum_still_available(self, mock_search):
+        response = self.client.get(
+            "/api/movies/hybrid-search/",
+            {"q": "space", "ranking": "weighted_sum"},
+            secure=True,
         )
+
         self.assertEqual(
             response.json()["weights"],
             {"semantic": 0.7, "keyword": 0.3},

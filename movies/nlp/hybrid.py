@@ -17,7 +17,8 @@ RRF_K = 60
 CANDIDATES_PER_RETRIEVER = 50
 
 RANKING_METHODS = ("weighted_sum", "rrf")
-DEFAULT_RANKING_METHOD = "weighted_sum"
+# RRF won the evaluation in eval/RESULTS.md (Hit@10 66.7% vs 59.3%)
+DEFAULT_RANKING_METHOD = "rrf"
 
 
 def hybrid_movie_search(

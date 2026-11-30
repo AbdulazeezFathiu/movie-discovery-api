@@ -55,10 +55,10 @@ Uses PostgreSQL full-text search (stemming, English stop words, title words weig
 
 Each retriever (pgvector and full-text search) returns its top 50 candidates from the database; both scores are then computed for every candidate and fused. Two ranking methods are available:
 
-- `weighted_sum` (default): 70% semantic similarity + 30% keyword relevance
-- `rrf`: Reciprocal Rank Fusion, which combines ranks instead of raw scores and needs no score calibration
+- `rrf` (default): Reciprocal Rank Fusion, which combines ranks instead of raw scores and needs no score calibration
+- `weighted_sum`: 70% semantic similarity + 30% keyword relevance
 
-Select one with `?ranking=rrf`. The response reports the method and its parameters.
+Select one with `?ranking=weighted_sum`. The response reports the method and its parameters. RRF is the default because it measured better (see Search Quality below).
 
 **Mood-Based Recommendations**
 
@@ -141,6 +141,28 @@ To address this, the application was optimized to:
 5. Use lazy initialization to reduce unnecessary startup memory consumption.
 
 The optimized semantic search implementation was successfully tested on the deployed API.
+
+## Search Quality
+
+Every search method is measured on 150 "known-item" queries over the 4,799 movie TMDB 5000 catalogue. Each query describes one film the way a person half-remembers it, without naming it ("heist inside people's dreams"), and we check where that film ranks. Methodology: [eval/README.md](eval/README.md).
+
+| Method | Hit@1 | Hit@10 | MRR | p50 latency |
+|---|---|---|---|---|
+| Keyword, PostgreSQL full-text search | 21.3% | 46.7% | 0.293 | 6 ms |
+| Keyword, previous char n-gram TF-IDF | 24.0% | 50.7% | 0.322 | 1,677 ms |
+| Semantic, previous (all vectors in Python) | 28.0% | 58.7% | 0.393 | 454 ms |
+| Semantic, pgvector HNSW | 28.0% | 58.7% | 0.394 | 51 ms |
+| Hybrid, 70/30 weighted sum | 32.0% | 59.3% | 0.420 | 77 ms |
+| **Hybrid, Reciprocal Rank Fusion** | **33.3%** | **66.7%** | **0.444** | 76 ms |
+
+What the numbers say:
+
+- **The HNSW index costs no accuracy** at this size and makes semantic search 9x faster.
+- **Full-text search is about 280x faster** than rebuilding TF-IDF per request, for a small quality loss that hybrid ranking more than recovers.
+- **Combining retrievers beats either alone**, and **RRF beats the weighted sum**: it finds 18 movies the weighted sum misses, against 7 the other way (paired sign test, p = 0.043). That is why RRF is the default.
+- Vague, mood-based queries are the hard part (45% Hit@10 for the best method), which points at the next improvement: richer movie text (keywords, taglines) or a stronger embedding model.
+
+Reproduce with `python manage.py evaluate_search`; full results in [eval/RESULTS.md](eval/RESULTS.md).
 
 ## API Capabilities
 
@@ -382,8 +404,7 @@ Hosting resources may be limited, and services on free-tier infrastructure may e
 ## Future Improvements
 
 - Movie metadata validation and duplicate detection
-- Improved retrieval relevance and ranking evaluation
-- Dynamic hybrid-search weight optimization
+- Richer movie documents for embeddings (keywords, taglines) to lift vague-query recall
 - Recommendation quality benchmarking
 - Redis caching
 - Background jobs for movie imports and embedding updates
