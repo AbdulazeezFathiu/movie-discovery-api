@@ -164,6 +164,32 @@ What the numbers say:
 
 Reproduce with `python manage.py evaluate_search`; full results in [eval/RESULTS.md](eval/RESULTS.md).
 
+## Smart Search
+
+`GET /api/movies/smart-search/?q=90s sci-fi under 2 hours with a twist ending`
+
+Smart search reads a request the way a person means it. Genre, release years, runtime, original language and minimum rating become database filters; whatever is left ("twist ending") is ranked with hybrid search. When nothing is left, the filtered movies are ranked by vote-weighted rating. The response explains how the request was read:
+
+```json
+{
+  "interpreted_as": "Science Fiction, released 1990-1999, at most 120 minutes, about \"twist ending\"",
+  "filters": {"genres": ["Science Fiction"], "year_min": 1990, "year_max": 1999, "runtime_max": 120},
+  "theme": "twist ending",
+  "results": [...]
+}
+```
+
+It understands decades ("90s", "the 1980s", "70s or 80s"), "before/after/since 2010", "recent", runtimes ("under 2 hours", "over two and a half hours", "90 minutes or less"), languages ("korean", "french-language", "bollywood"), ratings ("highly rated", "rated above 7.5") and genre slang ("rom-com", "sci-fi", "heist", "scary"). It is rule-based on purpose: every interpretation is predictable, unit-tested and free to run.
+
+Measured on 40 hand-labelled filtered requests ([eval/filter_queries.jsonl](eval/filter_queries.jsonl)):
+
+| | Top-10 results meeting every filter |
+|---|---|
+| Hybrid search on the raw text | 12.5% |
+| **Smart search** | **93.2%** |
+
+The parser reads 39 of the 40 requests exactly as labelled. Reproduce with `python manage.py evaluate_smart_search`.
+
 ## API Capabilities
 
 | Feature | HTTP Methods |
@@ -209,6 +235,14 @@ GET /api/movies/semantic-search/?q=space
   ]
 }
 ```
+
+### Smart Search Example
+
+```http
+GET /api/movies/smart-search/?q=korean%20revenge%20movie%20from%20the%202000s
+```
+
+Read as: original language Korean, released 2000-2009, about "revenge". Top results: Sympathy for Lady Vengeance, Oldboy.
 
 ### Hybrid Search Example
 

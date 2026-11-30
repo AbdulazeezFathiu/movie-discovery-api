@@ -17,6 +17,11 @@ urlpatterns = [
         views.hybrid_search_view,
         name="hybrid-search"
     ),
+    path(
+        "movies/smart-search/",
+        views.smart_search_view,
+        name="smart-search"
+    ),
     path('movies/<int:pk>/', views.movie_detail, name='movie-detail'),
     path(
         'watchlist/',
