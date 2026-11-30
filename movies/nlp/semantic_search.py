@@ -1,133 +1,59 @@
-
-from functools import lru_cache
-
-import numpy as np
-
-from movies.models import Movie, MovieEmbedding
+from movies.models import MovieEmbedding
 from movies.nlp.onnx_encoder import encode_query_onnx
+from movies.nlp.vector_index import nearest_movies
 
 
 MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 EMBEDDING_DIMENSION = 384
 
 
-@lru_cache(maxsize=1)
-def get_embedding_model():
+def embedded_movies():
     """
-    Legacy model loader.
+    Embeddings produced by the current model.
 
-    Used by the offline embedding-generation command,
-    not by the live semantic-search endpoint.
+    A movie edited since its embedding was made keeps its old
+    vector until `generate_embeddings` runs again; a slightly
+    stale vector is better than the movie vanishing from search.
     """
-    from sentence_transformers import SentenceTransformer
-
-    return SentenceTransformer(
-        MODEL_NAME,
-        device="cpu"
-    )
+    return MovieEmbedding.objects.filter(model_name=MODEL_NAME)
 
 
-@lru_cache(maxsize=1)
-def get_movie_embeddings(cache_version):
+def semantic_movie_search(query, limit=5, movie_filter=None):
     """
-    Legacy in-memory embeddings.
+    Search movies by meaning.
 
-    Retained temporarily for backward compatibility.
+    The query is embedded with ONNX Runtime, then PostgreSQL
+    finds the closest movie vectors using the pgvector HNSW
+    index (cosine distance). Nothing is loaded into Python
+    except the final results.
+
+    movie_filter: optional Q object on Movie fields
+    (prefixed with movie__), used by smart search.
     """
-    movies = list(
-        Movie.objects
-        .exclude(overview="")
-        .exclude(overview__isnull=True)
-        .order_by("id")
-    )
-
-    if not movies:
-        return [], None
-
-    model = get_embedding_model()
-
-    embeddings = model.encode_document(
-        [movie.overview for movie in movies],
-        normalize_embeddings=True
-    )
-
-    return movies, embeddings
-
-
-def semantic_movie_search(query, limit=5):
-    """
-    Search movies using:
-    - PostgreSQL-stored movie embeddings
-    - ONNX Runtime query embedding generation
-    - Cosine similarity ranking
-    """
-
     if not isinstance(query, str) or not query.strip():
         return []
 
-    # Validate result limit
     limit = max(1, int(limit))
 
-    # Retrieve saved movie embeddings
-    records = list(
-        MovieEmbedding.objects
-        .select_related("movie")
-        .filter(model_name=MODEL_NAME)
-        .order_by("movie_id")
-    )
+    candidates = embedded_movies()
 
-    # Filter outdated or invalid embeddings
-    valid_records = [
-        record
-        for record in records
-        if (
-            record.source_updated_at
-            == record.movie.updated_at
-            and isinstance(record.vector, list)
-            and len(record.vector) == EMBEDDING_DIMENSION
-        )
-    ]
+    if movie_filter is not None:
+        candidates = candidates.filter(movie_filter)
 
-    if not valid_records:
+    if not candidates.exists():
         return []
 
-    # Movie embeddings from PostgreSQL
-    movie_embeddings = np.asarray(
-        [record.vector for record in valid_records],
-        dtype=np.float32
-    )
+    query_vector = encode_query_onnx(query)
 
-    # Generate query embedding using ONNX
-    # No PyTorch or Sentence Transformers required here
-    query_embedding = encode_query_onnx(query)
+    rows = nearest_movies(candidates, query_vector, limit)
 
-    # Calculate similarity
-    similarity_scores = np.dot(
-        movie_embeddings,
-        query_embedding
-    )
+    return [
+        {
+            "id": row.movie.id,
+            "title": row.movie.title,
+            "overview": row.movie.overview,
+            "similarity_score": round(1 - float(row.distance), 4),
+        }
+        for row in rows
+    ]
 
-    # Prepare results
-    results = []
-
-    for record, score in zip(
-        valid_records,
-        similarity_scores
-    ):
-        if not np.isfinite(score):
-            continue
-
-        results.append({
-            "id": record.movie.id,
-            "title": record.movie.title,
-            "overview": record.movie.overview,
-            "similarity_score": round(float(score), 4)
-        })
-
-    # Highest similarity first
-    results.sort(
-        key=lambda item: item["similarity_score"],
-        reverse=True
-    )
-
-    return results[:limit]

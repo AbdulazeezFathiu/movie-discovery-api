@@ -1,149 +1,114 @@
-
 import numpy as np
 
 from movies.models import (
-    MovieEmbedding,
     Review,
     Watchlist,
     WatchedMovie,
 )
 
-from .semantic_search import MODEL_NAME
+from .semantic_search import EMBEDDING_DIMENSION, embedded_movies
+from .vector_index import nearest_movies
+
+
+def user_preferences(user):
+    """
+    Movie id -> weight for movies the user has shown they like:
+    reviews rated 7+ (weight rating/10) and watchlisted movies
+    (weight at least 0.7).
+    """
+    weights = {}
+
+    liked_reviews = Review.objects.filter(
+        user=user,
+        rating__gte=7,
+    ).values_list("movie_id", "rating")
+
+    for movie_id, rating in liked_reviews:
+        weights[movie_id] = rating / 10
+
+    watchlisted_ids = Watchlist.objects.filter(
+        user=user
+    ).values_list("movie_id", flat=True)
+
+    for movie_id in watchlisted_ids:
+        weights[movie_id] = max(weights.get(movie_id, 0), 0.7)
+
+    return weights
+
+
+def known_movie_ids(user):
+    """
+    Movies the user has rated, watched or watchlisted.
+    These are never recommended back to them.
+    """
+    rated = Review.objects.filter(user=user).values_list(
+        "movie_id", flat=True
+    )
+    watched = WatchedMovie.objects.filter(user=user).values_list(
+        "movie_id", flat=True
+    )
+    watchlisted = Watchlist.objects.filter(user=user).values_list(
+        "movie_id", flat=True
+    )
+
+    return set(rated) | set(watched) | set(watchlisted)
 
 
 def personalized_recommendations(user, limit=5):
+    """
+    Content-based recommendations.
 
-    # Step 1: Retrieve positively rated movies
-    liked_reviews = Review.objects.filter(
-        user=user,
-        rating__gte=7
-    )
+    1. Build a taste vector: the weighted average of the
+       embeddings of movies the user liked.
+    2. Ask PostgreSQL (pgvector) for the movies closest to that
+       vector, excluding anything the user already knows.
 
-    # Step 2: Retrieve watchlisted movie IDs
-    watchlisted_ids = set(
-        Watchlist.objects.filter(user=user)
-        .values_list("movie_id", flat=True)
-    )
+    Only the user's liked embeddings are read into Python;
+    the catalogue-wide search happens in the database.
+    """
+    preferences = user_preferences(user)
 
-    # Step 3: Retrieve watched movie IDs
-    watched_ids = set(
-        WatchedMovie.objects.filter(user=user)
-        .values_list("movie_id", flat=True)
-    )
-
-    # Step 4: Build preference weights
-    preference_weights = {}
-
-    for review in liked_reviews:
-        preference_weights[review.movie_id] = (
-            review.rating / 10
-        )
-
-    for movie_id in watchlisted_ids:
-        preference_weights[movie_id] = max(
-            preference_weights.get(movie_id, 0),
-            0.7
-        )
-
-    # No positive preferences available
-    if not preference_weights:
+    if not preferences:
         return []
 
-    # Step 5: Retrieve stored embeddings
-    records = list(
-        MovieEmbedding.objects
-        .select_related("movie")
-        .filter(model_name=MODEL_NAME)
-        .order_by("movie_id")
-    )
+    liked = embedded_movies().filter(movie_id__in=preferences)
 
-    # Exclude outdated or malformed embeddings
-    records = [
-        record for record in records
-        if record.source_updated_at == record.movie.updated_at
-        and isinstance(record.vector, list)
-        and len(record.vector) == 384
-    ]
-
-    if not records:
-        return []
-
-    movies = [record.movie for record in records]
-
-    embeddings = np.asarray(
-        [record.vector for record in records],
-        dtype=np.float32
-    )
-
-    # Step 6: Build the user's preference vector
-    weighted_vectors = []
+    vectors = []
     weights = []
 
-    for index, movie in enumerate(movies):
-        if movie.id in preference_weights:
-            weight = preference_weights[movie.id]
+    for record in liked:
+        vector = np.asarray(record.vector, dtype=np.float32)
 
-            weighted_vectors.append(
-                embeddings[index] * weight
-            )
+        if vector.shape != (EMBEDDING_DIMENSION,):
+            continue
 
-            weights.append(weight)
+        vectors.append(vector * preferences[record.movie_id])
+        weights.append(preferences[record.movie_id])
 
-    if not weighted_vectors:
+    if not vectors:
         return []
 
-    user_vector = np.sum(
-        weighted_vectors,
-        axis=0
-    ) / sum(weights)
+    taste = np.sum(vectors, axis=0) / sum(weights)
 
-    # Normalize the preference vector
-    norm = np.linalg.norm(user_vector)
+    norm = np.linalg.norm(taste)
 
     if not np.isfinite(norm) or norm == 0:
         return []
 
-    user_vector = user_vector / norm
+    taste = taste / norm
 
-    # Step 7: Calculate similarity scores
-    scores = np.dot(
-        embeddings,
-        user_vector
+    candidates = embedded_movies().exclude(
+        movie_id__in=known_movie_ids(user)
     )
 
-    # Step 8: Exclude known movies
-    rated_ids = set(
-        Review.objects.filter(user=user)
-        .values_list("movie_id", flat=True)
-    )
+    rows = nearest_movies(candidates, taste, limit)
 
-    excluded_ids = (
-        rated_ids | watched_ids | watchlisted_ids
-    )
-
-    results = []
-
-    for index, movie in enumerate(movies):
-
-        if movie.id in excluded_ids:
-            continue
-
-        score = float(scores[index])
-
-        if not np.isfinite(score):
-            continue
-
-        results.append({
-            "id": movie.id,
-            "title": movie.title,
-            "overview": movie.overview,
-            "similarity_score": round(score, 4)
-        })
-
-    # Step 9: Rank by similarity
-    results.sort(
-        key=lambda item: item["similarity_score"],
-        reverse=True
-    )
-
-    return results[:limit]
+    return [
+        {
+            "id": row.movie.id,
+            "title": row.movie.title,
+            "overview": row.movie.overview,
+            "similarity_score": round(1 - float(row.distance), 4),
+        }
+        for row in rows
+    ]

@@ -14,3 +14,4 @@ nltk
 onnxruntime
 tokenizers
 huggingface-hub
+pgvector

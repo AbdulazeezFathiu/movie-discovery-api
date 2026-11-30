@@ -1,5 +1,10 @@
-from django.db import models
 from django.conf import settings
+from django.contrib.postgres.indexes import GinIndex
+from django.contrib.postgres.search import SearchVector, SearchVectorField
+from django.db import models
+from pgvector.django import HnswIndex, VectorField
+
+EMBEDDING_DIMENSION = 384
 
 class Genre(models.Model):
     name = models.CharField(max_length=100, unique=True)
@@ -60,6 +65,17 @@ class Movie(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    # Full-text search document, maintained by PostgreSQL itself.
+    # Title words weigh more (A) than plot words (B).
+    search_document = models.GeneratedField(
+        expression=(
+            SearchVector("title", weight="A", config="english")
+            + SearchVector("overview", weight="B", config="english")
+        ),
+        output_field=SearchVectorField(),
+        db_persist=True,
+    )
+
     class Meta:
         indexes = [
             models.Index(
@@ -69,6 +85,10 @@ class Movie(models.Model):
             models.Index(
                 fields=["created_at"],
                 name="movie_created_idx"
+            ),
+            GinIndex(
+                fields=["search_document"],
+                name="movie_search_gin",
             ),
         ]
     def __str__(self):
@@ -168,7 +188,9 @@ class MovieEmbedding(models.Model):
             related_name="embedding_record"
         )
 
-        vector = models.JSONField()
+        # Stored as a pgvector column so similarity search runs
+        # inside PostgreSQL, using the HNSW index below.
+        vector = VectorField(dimensions=EMBEDDING_DIMENSION)
 
         model_name = models.CharField(
             max_length=150,
@@ -179,6 +201,19 @@ class MovieEmbedding(models.Model):
 
         created_at = models.DateTimeField(auto_now_add=True)
         updated_at = models.DateTimeField(auto_now=True)
+
+        class Meta:
+            indexes = [
+                # Approximate nearest-neighbour index for cosine
+                # distance; keeps search fast as the catalogue grows.
+                HnswIndex(
+                    name="movie_embedding_hnsw",
+                    fields=["vector"],
+                    m=16,
+                    ef_construction=64,
+                    opclasses=["vector_cosine_ops"],
+                ),
+            ]
 
         def __str__(self):
             return f"Embedding for {self.movie.title}"

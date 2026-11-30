@@ -34,6 +34,9 @@ from drf_spectacular.utils import (
 )
 from movies.nlp.hybrid import (
     hybrid_movie_search,
+    DEFAULT_RANKING_METHOD,
+    RANKING_METHODS,
+    RRF_K,
     SEMANTIC_WEIGHT,
     KEYWORD_WEIGHT,
 )
@@ -696,9 +699,10 @@ class PersonalizedRecommendationView(APIView):
     operation_id="hybrid_movie_search",
     summary="Hybrid AI movie search",
     description=(
-        "Combines ONNX semantic search and "
-        "TF-IDF keyword matching using "
-        "Reciprocal Rank Fusion."
+        "Combines semantic search (ONNX embeddings, pgvector "
+        "HNSW index) with PostgreSQL full-text keyword search. "
+        "Ranking is a weighted sum of the two scores, or "
+        "Reciprocal Rank Fusion with ranking=rrf."
     ),
     parameters=[
         OpenApiParameter(
@@ -711,6 +715,13 @@ class PersonalizedRecommendationView(APIView):
             name="limit",
             type=OpenApiTypes.INT,
             required=False,
+            location=OpenApiParameter.QUERY,
+        ),
+        OpenApiParameter(
+            name="ranking",
+            type=OpenApiTypes.STR,
+            required=False,
+            enum=["weighted_sum", "rrf"],
             location=OpenApiParameter.QUERY,
         ),
     ],
@@ -744,19 +755,38 @@ def hybrid_search_view(request):
             status=status.HTTP_400_BAD_REQUEST
         )
 
+    method = request.query_params.get(
+        "ranking", DEFAULT_RANKING_METHOD
+    )
+
+    if method not in RANKING_METHODS:
+        return Response(
+            {
+                "error": "ranking must be one of: "
+                + ", ".join(RANKING_METHODS)
+            },
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
     results = hybrid_movie_search(
         query=query,
-        limit=limit
+        limit=limit,
+        method=method,
     )
+
+    if method == "rrf":
+        parameters = {"k": RRF_K}
+    else:
+        parameters = {
+            "semantic": SEMANTIC_WEIGHT,
+            "keyword": KEYWORD_WEIGHT,
+        }
 
     return Response({
         "query": query,
         "count": len(results),
         "search_type": "hybrid",
-        "ranking_method": "weighted_sum",
-        "weights": {
-            "semantic": SEMANTIC_WEIGHT,
-            "keyword": KEYWORD_WEIGHT,
-        },
+        "ranking_method": method,
+        "weights": parameters,
         "results": results
     })
