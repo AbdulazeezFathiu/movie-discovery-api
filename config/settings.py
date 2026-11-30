@@ -110,6 +110,18 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": (
         "drf_spectacular.openapi.AutoSchema"
     ),
+
+    # Safe default: reads are public, writes need a login.
+    # Views that need stricter rules set their own permissions.
+    "DEFAULT_PERMISSION_CLASSES": [
+        "rest_framework.permissions.IsAuthenticatedOrReadOnly",
+    ],
+
+    # Search and recommendation endpoints run model inference,
+    # so they are rate limited (see movies/throttles.py).
+    "DEFAULT_THROTTLE_RATES": {
+        "search": os.getenv("SEARCH_RATE_LIMIT", "30/minute"),
+    },
 }
 
 

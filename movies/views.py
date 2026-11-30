@@ -1,7 +1,11 @@
 from django.shortcuts import get_object_or_404
 from django.db.models import Q
 from .nlp.search import natural_language_search
-from rest_framework.decorators import api_view
+from rest_framework.decorators import (
+    api_view,
+    permission_classes,
+    throttle_classes,
+)
 from rest_framework.views import APIView
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
@@ -16,6 +20,8 @@ from .serializers import (
     WatchedMovieSerializer,
 )
 from rest_framework.pagination import PageNumberPagination
+from .permissions import IsAdminOrReadOnly
+from .throttles import SearchRateThrottle
 from .nlp.semantic_search import semantic_movie_search
 from .nlp.mood import recommend_by_mood, MOOD_DESCRIPTIONS
 from .nlp.personalized import personalized_recommendations
@@ -26,7 +32,11 @@ from drf_spectacular.utils import (
     OpenApiParameter,
     OpenApiTypes,
 )
-from movies.nlp.hybrid import hybrid_movie_search
+from movies.nlp.hybrid import (
+    hybrid_movie_search,
+    SEMANTIC_WEIGHT,
+    KEYWORD_WEIGHT,
+)
 @extend_schema(
     operation_id="api_welcome",
     responses={200: OpenApiTypes.OBJECT},
@@ -52,6 +62,7 @@ def welcome(request):
     ),
 )
 @api_view(["GET", "POST"])
+@permission_classes([IsAdminOrReadOnly])
 def movie_list(request):
     # Keep your existing code
     if request.method == 'GET':
@@ -139,6 +150,7 @@ def movie_list(request):
     ),
 )
 @api_view(["GET", "PUT", "PATCH", "DELETE"])
+@permission_classes([IsAdminOrReadOnly])
 def movie_detail(request, pk):
     # Keep your existing code
 
@@ -450,6 +462,7 @@ class WatchedMovieDetailView(APIView):
 )
 class MovieRecommendationView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [SearchRateThrottle]
 
     def get(self, request, movie_id):
         movie = get_object_or_404(Movie, id=movie_id)
@@ -490,6 +503,7 @@ class MovieRecommendationView(APIView):
 )
 class NaturalLanguageSearchView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [SearchRateThrottle]
 
     def get(self, request):
         query = request.query_params.get("q", "").strip()
@@ -534,6 +548,7 @@ class NaturalLanguageSearchView(APIView):
 )
 class SemanticSearchView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [SearchRateThrottle]
 
     def get(self, request):
         query = request.query_params.get("q", "").strip()
@@ -592,6 +607,7 @@ class SemanticSearchView(APIView):
 )
 class MoodRecommendationView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [SearchRateThrottle]
 
     def get(self, request):
         mood = request.query_params.get("mood", "").strip().lower()
@@ -645,6 +661,7 @@ class MoodRecommendationView(APIView):
 )
 class PersonalizedRecommendationView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [SearchRateThrottle]
 
     def get(self, request):
         limit = request.query_params.get("limit", 5)
@@ -700,6 +717,7 @@ class PersonalizedRecommendationView(APIView):
     responses={200: OpenApiTypes.OBJECT},
 )
 @api_view(["GET"])
+@throttle_classes([SearchRateThrottle])
 def hybrid_search_view(request):
 
     query = request.query_params.get("q", "").strip()
@@ -735,6 +753,10 @@ def hybrid_search_view(request):
         "query": query,
         "count": len(results),
         "search_type": "hybrid",
-        "ranking_method": "RRF",
+        "ranking_method": "weighted_sum",
+        "weights": {
+            "semantic": SEMANTIC_WEIGHT,
+            "keyword": KEYWORD_WEIGHT,
+        },
         "results": results
     })
