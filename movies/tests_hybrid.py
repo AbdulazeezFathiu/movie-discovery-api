@@ -162,3 +162,23 @@ class HybridSearchTests(TestCase):
 
         self.assertEqual(results, [])
         mock_encoder.assert_not_called()
+
+
+class HybridSearchEndpointTests(TestCase):
+
+    @patch("movies.views.hybrid_movie_search", return_value=[])
+    def test_response_reports_actual_ranking_method(self, mock_search):
+        response = self.client.get(
+            "/api/movies/hybrid-search/",
+            {"q": "space"},
+            secure=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()["ranking_method"], "weighted_sum"
+        )
+        self.assertEqual(
+            response.json()["weights"],
+            {"semantic": 0.7, "keyword": 0.3},
+        )

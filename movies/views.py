@@ -27,7 +27,11 @@ from drf_spectacular.utils import (
     OpenApiParameter,
     OpenApiTypes,
 )
-from movies.nlp.hybrid import hybrid_movie_search
+from movies.nlp.hybrid import (
+    hybrid_movie_search,
+    SEMANTIC_WEIGHT,
+    KEYWORD_WEIGHT,
+)
 @extend_schema(
     operation_id="api_welcome",
     responses={200: OpenApiTypes.OBJECT},
@@ -738,6 +742,10 @@ def hybrid_search_view(request):
         "query": query,
         "count": len(results),
         "search_type": "hybrid",
-        "ranking_method": "RRF",
+        "ranking_method": "weighted_sum",
+        "weights": {
+            "semantic": SEMANTIC_WEIGHT,
+            "keyword": KEYWORD_WEIGHT,
+        },
         "results": results
     })
