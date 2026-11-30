@@ -36,10 +36,13 @@ def get_onnx_tokenizer():
     return tokenizer
 
 
-@lru_cache(maxsize=1)
-def get_onnx_session():
+def build_onnx_session(num_threads=1):
     """
-    Load ONNX Runtime once per Django worker.
+    Create an ONNX Runtime session for the embedding model.
+
+    The web process uses a single thread to keep memory and CPU
+    low on small instances. Offline jobs such as generating movie
+    embeddings can ask for more threads.
     """
     import onnxruntime as ort
 
@@ -50,53 +53,47 @@ def get_onnx_session():
 
     options = ort.SessionOptions()
 
-    # Limit CPU threads to reduce resource usage
-    options.intra_op_num_threads = 1
+    options.intra_op_num_threads = num_threads
     options.inter_op_num_threads = 1
     options.execution_mode = (
         ort.ExecutionMode.ORT_SEQUENTIAL
     )
 
-    # Start with conservative memory settings
+    # Conservative memory settings for the web process
     options.enable_cpu_mem_arena = False
 
-    session = ort.InferenceSession(
+    return ort.InferenceSession(
         str(MODEL_PATH),
         sess_options=options,
         providers=["CPUExecutionProvider"],
     )
 
-    return session
 
-
-def encode_query_onnx(query):
+@lru_cache(maxsize=1)
+def get_onnx_session():
     """
-    Convert text into a normalized 384-dimensional
-    sentence embedding.
-
-    Uses the same model family, mean pooling and
-    L2 normalization as our stored movie embeddings.
+    Load ONNX Runtime once per Django worker.
     """
-    if not isinstance(query, str) or not query.strip():
-        raise ValueError("Query must not be empty.")
+    return build_onnx_session(num_threads=1)
 
-    tokenizer = get_onnx_tokenizer()
-    session = get_onnx_session()
 
-    encoded = tokenizer.encode(query)
-
+def _run_model(session, encodings):
+    """
+    Run the transformer on a padded batch and return
+    L2-normalised, mean-pooled sentence embeddings.
+    """
     input_ids = np.asarray(
-        [encoded.ids],
+        [item.ids for item in encodings],
         dtype=np.int64,
     )
 
     attention_mask = np.asarray(
-        [encoded.attention_mask],
+        [item.attention_mask for item in encodings],
         dtype=np.int64,
     )
 
     token_type_ids = np.asarray(
-        [encoded.type_ids],
+        [item.type_ids for item in encodings],
         dtype=np.int64,
     )
 
@@ -138,30 +135,69 @@ def encode_query_onnx(query):
         np.float32
     )
 
-    summed_embeddings = np.sum(
-        token_embeddings * mask,
-        axis=1,
-    )
+    summed = np.sum(token_embeddings * mask, axis=1)
 
-    token_counts = np.maximum(
-        np.sum(mask, axis=1),
-        1e-9,
-    )
+    counts = np.maximum(np.sum(mask, axis=1), 1e-9)
 
-    sentence_embedding = (
-        summed_embeddings / token_counts
-    )[0]
+    embeddings = summed / counts
 
-    # L2 normalization
-    norm = np.linalg.norm(sentence_embedding)
+    # L2 normalisation
+    norms = np.linalg.norm(embeddings, axis=1, keepdims=True)
 
-    if not np.isfinite(norm) or norm == 0:
+    if not np.all(np.isfinite(norms)) or np.any(norms == 0):
         raise ValueError(
             "Invalid ONNX embedding generated."
         )
 
-    sentence_embedding = (
-        sentence_embedding / norm
-    )
+    return (embeddings / norms).astype(np.float32)
 
-    return sentence_embedding.astype(np.float32)
+
+def encode_texts_onnx(texts, batch_size=32, session=None):
+    """
+    Encode many texts into normalised 384-dimensional
+    embeddings, in padded batches.
+
+    Uses the same tokenizer, model, mean pooling and
+    normalisation as encode_query_onnx, so stored movie
+    vectors and live query vectors are directly comparable.
+    """
+    texts = list(texts)
+
+    if not texts:
+        return np.zeros((0, EMBEDDING_DIMENSION), dtype=np.float32)
+
+    if any(not isinstance(t, str) or not t.strip() for t in texts):
+        raise ValueError("Texts must be non-empty strings.")
+
+    tokenizer = get_onnx_tokenizer()
+    session = session or get_onnx_session()
+
+    batches = []
+
+    for start in range(0, len(texts), batch_size):
+        chunk = texts[start:start + batch_size]
+
+        encodings = tokenizer.encode_batch(chunk)
+
+        # Pad to the longest text in this batch
+        longest = max(len(item.ids) for item in encodings)
+        for item in encodings:
+            item.pad(longest)
+
+        batches.append(_run_model(session, encodings))
+
+    return np.vstack(batches)
+
+
+def encode_query_onnx(query):
+    """
+    Convert text into a normalized 384-dimensional
+    sentence embedding.
+
+    Uses the same model family, mean pooling and
+    L2 normalization as our stored movie embeddings.
+    """
+    if not isinstance(query, str) or not query.strip():
+        raise ValueError("Query must not be empty.")
+
+    return encode_texts_onnx([query])[0]
