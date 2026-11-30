@@ -1,0 +1,40 @@
+{"query": "90s sci-fi under 2 hours with a twist ending", "constraints": {"genres": ["Science Fiction"], "year_min": 1990, "year_max": 1999, "runtime_max": 120}}
+{"query": "korean action movie with a big chase", "constraints": {"genres": ["Action"], "language": "ko"}}
+{"query": "scary movie from the 80s about a haunted house", "constraints": {"genres": ["Horror"], "year_min": 1980, "year_max": 1989}}
+{"query": "rom-com from the 2000s set in new york", "constraints": {"genres": ["Romance", "Comedy"], "year_min": 2000, "year_max": 2009}}
+{"query": "animated movie after 2010 about an unlikely friendship", "constraints": {"genres": ["Animation"], "year_min": 2011}}
+{"query": "french-language drama about a family secret", "constraints": {"genres": ["Drama"], "language": "fr"}}
+{"query": "war movie before 2000 under 2 hours", "constraints": {"genres": ["War"], "year_max": 1999, "runtime_max": 120}}
+{"query": "short animated family film, less than 90 minutes", "constraints": {"genres": ["Animation", "Family"], "runtime_max": 90}}
+{"query": "recent superhero action movie", "constraints": {"genres": ["Action"], "year_min": 2010}}
+{"query": "japanese animated fantasy with a spirit world", "constraints": {"genres": ["Animation", "Fantasy"], "language": "ja"}}
+{"query": "spanish-language thriller with a dark secret", "constraints": {"genres": ["Thriller"], "language": "es"}}
+{"query": "highly rated 1970s crime drama", "constraints": {"genres": ["Crime", "Drama"], "year_min": 1970, "year_max": 1979, "rating_min": 7.0}}
+{"query": "western from the 60s with a showdown", "constraints": {"genres": ["Western"], "year_min": 1960, "year_max": 1969}}
+{"query": "road trip comedy under 90 minutes", "constraints": {"genres": ["Comedy"], "runtime_max": 90}}
+{"query": "epic historical drama over 3 hours long", "constraints": {"genres": ["History", "Drama"], "runtime_min": 180}}
+{"query": "highly rated german-language film about life in a divided country", "constraints": {"language": "de", "rating_min": 7.0}}
+{"query": "chinese martial arts action movie", "constraints": {"genres": ["Action"], "language": "zh"}}
+{"query": "nature documentary about animals", "constraints": {"genres": ["Documentary"]}}
+{"query": "1980s fantasy adventure for the whole family", "constraints": {"genres": ["Fantasy", "Adventure", "Family"], "year_min": 1980, "year_max": 1989}}
+{"query": "mystery thriller from the 2000s rated above 7", "constraints": {"genres": ["Mystery", "Thriller"], "year_min": 2000, "year_max": 2009, "rating_min": 7.0}}
+{"query": "old musical romance from before 1970", "constraints": {"genres": ["Music", "Romance"], "year_max": 1969}}
+{"query": "recent horror with a creepy kid, under 100 minutes", "constraints": {"genres": ["Horror"], "year_min": 2010, "runtime_max": 100}}
+{"query": "sci-fi movie over two and a half hours", "constraints": {"genres": ["Science Fiction"], "runtime_min": 150}}
+{"query": "italian-language drama about growing up", "constraints": {"genres": ["Drama"], "language": "it"}}
+{"query": "highly rated animated movie from the 1990s", "constraints": {"genres": ["Animation"], "year_min": 1990, "year_max": 1999, "rating_min": 7.0}}
+{"query": "teen party comedy from the 2000s", "constraints": {"genres": ["Comedy"], "year_min": 2000, "year_max": 2009}}
+{"query": "space adventure sci-fi from the 70s or 80s", "constraints": {"genres": ["Science Fiction", "Adventure"], "year_min": 1970, "year_max": 1989}}
+{"query": "bollywood romance in hindi", "constraints": {"genres": ["Romance"], "language": "hi"}}
+{"query": "90s LA crime thriller under 2 hours", "constraints": {"genres": ["Crime", "Thriller"], "year_min": 1990, "year_max": 1999, "runtime_max": 120}}
+{"query": "romantic drama after 2005 that will make me cry", "constraints": {"genres": ["Romance", "Drama"], "year_min": 2006}}
+{"query": "family movie about a dog from the 2000s", "constraints": {"genres": ["Family"], "year_min": 2000, "year_max": 2009}}
+{"query": "highly rated ww2 war drama", "constraints": {"genres": ["War", "Drama"], "rating_min": 7.0}}
+{"query": "korean revenge movie from the 2000s", "constraints": {"language": "ko", "year_min": 2000, "year_max": 2009}}
+{"query": "goofy heist comedy less than 100 minutes", "constraints": {"genres": ["Comedy", "Crime"], "runtime_max": 100}}
+{"query": "zombie horror comedy", "constraints": {"genres": ["Horror", "Comedy"]}}
+{"query": "claustrophobic space thriller rated at least 6.5", "constraints": {"genres": ["Science Fiction", "Thriller"], "rating_min": 6.5}}
+{"query": "old adventure movie from before 1970", "constraints": {"genres": ["Adventure"], "year_max": 1969}}
+{"query": "french comedy about a culture clash", "constraints": {"genres": ["Comedy"], "language": "fr"}}
+{"query": "biopic history drama since 2010 under 2 hours", "constraints": {"genres": ["History", "Drama"], "year_min": 2010, "runtime_max": 120}}
+{"query": "classic mystery from before 1980", "constraints": {"genres": ["Mystery"], "year_max": 1979}}

@@ -32,6 +32,7 @@ from drf_spectacular.utils import (
     OpenApiParameter,
     OpenApiTypes,
 )
+from movies.nlp.smart_search import smart_search
 from movies.nlp.hybrid import (
     hybrid_movie_search,
     DEFAULT_RANKING_METHOD,
@@ -789,4 +790,67 @@ def hybrid_search_view(request):
         "ranking_method": method,
         "weights": parameters,
         "results": results
+    })
+
+
+@extend_schema(
+    summary="Smart search: natural-language filters plus theme",
+    description=(
+        "Understands requests like '90s sci-fi under 2 hours with a "
+        "twist ending'. Genre, release years, runtime, language and "
+        "minimum rating are parsed into database filters; the rest "
+        "of the request ('twist ending') is ranked with hybrid "
+        "search. The response explains how the query was read."
+    ),
+    parameters=[
+        OpenApiParameter(
+            name="q",
+            type=OpenApiTypes.STR,
+            required=True,
+            location=OpenApiParameter.QUERY,
+        ),
+        OpenApiParameter(
+            name="limit",
+            type=OpenApiTypes.INT,
+            required=False,
+            location=OpenApiParameter.QUERY,
+        ),
+    ],
+    responses={200: OpenApiTypes.OBJECT},
+)
+@api_view(["GET"])
+@permission_classes([AllowAny])
+@throttle_classes([SearchRateThrottle])
+def smart_search_view(request):
+    query = request.query_params.get("q", "").strip()
+
+    if not query:
+        return Response(
+            {"error": "Search query is required."},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    try:
+        limit = int(request.query_params.get("limit", 10))
+    except (ValueError, TypeError):
+        return Response(
+            {"error": "Limit must be an integer."},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    if not 1 <= limit <= 20:
+        return Response(
+            {"error": "Limit must be between 1 and 20."},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    parsed, results = smart_search(query, limit=limit)
+
+    return Response({
+        "query": query,
+        "interpreted_as": parsed.explain(),
+        "filters": parsed.constraints(),
+        "theme": parsed.theme,
+        "count": len(results),
+        "results": results,
     })
