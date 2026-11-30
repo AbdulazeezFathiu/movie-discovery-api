@@ -1,165 +1,136 @@
-
-import numpy as np
-
-from movies.models import MovieEmbedding
-from movies.nlp.semantic_search import MODEL_NAME
+from movies.models import Movie
 from movies.nlp.onnx_encoder import encode_query_onnx
+from movies.nlp.keyword_search import keyword_scores, keyword_search
+from movies.nlp.semantic_search import embedded_movies
+from movies.nlp.vector_index import nearest_movies
 
 
-EMBEDDING_DIMENSION = 384
-
-# Ranking weights
+# Weighted-sum ranking
 SEMANTIC_WEIGHT = 0.70
 KEYWORD_WEIGHT = 0.30
 
+# Reciprocal rank fusion constant (the standard value from
+# Cormack et al., 2009). Larger k flattens the rank curve.
+RRF_K = 60
 
-def hybrid_movie_search(query, limit=5):
-    """
-    Hybrid movie search using:
-    - ONNX semantic embeddings
-    - TF-IDF keyword matching
-    - Weighted score combination
-    """
+# How many candidates each retriever contributes before fusion
+CANDIDATES_PER_RETRIEVER = 50
 
+RANKING_METHODS = ("weighted_sum", "rrf")
+DEFAULT_RANKING_METHOD = "weighted_sum"
+
+
+def hybrid_movie_search(
+    query,
+    limit=5,
+    method=DEFAULT_RANKING_METHOD,
+    movie_filter=None,
+):
+    """
+    Hybrid search: meaning (pgvector) + keywords (PostgreSQL FTS).
+
+    1. Each retriever returns its top candidates from the database.
+    2. Both scores are computed for every candidate in the union.
+    3. Candidates are ranked by either:
+       - weighted_sum: 0.7 * semantic + 0.3 * keyword score
+       - rrf: sum of 1 / (k + rank) over the two ranked lists,
+         which needs no score calibration between retrievers
+
+    movie_filter: optional Q object on Movie fields (prefixed with
+    movie__), applied to both retrievers. Used by smart search.
+    """
     if not isinstance(query, str) or not query.strip():
         return []
 
+    if method not in RANKING_METHODS:
+        raise ValueError(f"Unknown ranking method: {method}")
+
     limit = max(1, min(int(limit), 20))
 
-    # Import only when hybrid search is used
-    from sklearn.feature_extraction.text import TfidfVectorizer
+    candidates = embedded_movies()
 
-    # Step 1: Retrieve stored embeddings
-    records = list(
-        MovieEmbedding.objects
-        .select_related("movie")
-        .prefetch_related("movie__genres")
-        .filter(model_name=MODEL_NAME)
-        .order_by("movie_id")
-    )
+    if movie_filter is not None:
+        candidates = candidates.filter(movie_filter)
 
-    # Step 2: Keep valid embeddings
-    valid_records = [
-        record for record in records
-        if (
-            record.source_updated_at == record.movie.updated_at
-            and isinstance(record.vector, list)
-            and len(record.vector) == EMBEDDING_DIMENSION
-        )
-    ]
-
-    if not valid_records:
+    if not candidates.exists():
         return []
-
-    # Step 3: Prepare keyword-search documents
-    documents = []
-
-    for record in valid_records:
-        movie = record.movie
-
-        genres = " ".join(
-            genre.name
-            for genre in movie.genres.all()
-        )
-
-        document = (
-            f"{movie.title} {movie.title} "
-            f"{genres} {movie.overview or ''}"
-        )
-
-        documents.append(document)
-
-    # Step 4: Calculate semantic similarity
-    movie_vectors = np.asarray(
-        [record.vector for record in valid_records],
-        dtype=np.float32
-    )
 
     query_vector = encode_query_onnx(query)
 
-    semantic_scores = np.dot(
-        movie_vectors,
-        query_vector
+    # Step 1: candidates from each retriever, best first
+    semantic_rows = nearest_movies(
+        candidates, query_vector, CANDIDATES_PER_RETRIEVER
     )
 
-    # Step 5: Calculate keyword similarity
-    vectorizer = TfidfVectorizer(
-        analyzer="char_wb",
-        ngram_range=(3, 5),
-        lowercase=True,
-        sublinear_tf=True,
-        max_features=10000
+    keyword_movies = keyword_search(
+        query,
+        limit=CANDIDATES_PER_RETRIEVER,
+        movies=Movie.objects.filter(
+            id__in=candidates.values("movie_id")
+        ),
     )
 
-    document_matrix = vectorizer.fit_transform(
-        documents
-    )
+    semantic_rank = {
+        row.movie_id: rank
+        for rank, row in enumerate(semantic_rows, start=1)
+    }
+    keyword_rank = {
+        movie.id: rank
+        for rank, movie in enumerate(keyword_movies, start=1)
+    }
 
-    query_matrix = vectorizer.transform([query])
+    # Step 2: both scores for every candidate
+    candidate_ids = set(semantic_rank) | set(keyword_rank)
 
-    keyword_scores = (
-        document_matrix @ query_matrix.T
-    ).toarray().ravel()
+    semantic_score = {
+        row.movie_id: 1 - float(row.distance)
+        for row in nearest_movies(
+            candidates.filter(movie_id__in=candidate_ids),
+            query_vector,
+            len(candidate_ids),
+        )
+    }
+    keyword_score = {
+        movie_id: float(score)
+        for movie_id, score in keyword_scores(
+            query, candidate_ids
+        ).items()
+    }
 
-    # Step 6: Combine scores
+    movies = Movie.objects.in_bulk(candidate_ids)
+
+    # Step 3: fuse
     results = []
 
-    for index, record in enumerate(valid_records):
+    for movie_id in candidate_ids:
+        semantic = semantic_score.get(movie_id, 0.0)
+        keyword = keyword_score.get(movie_id, 0.0)
 
-        semantic_score = float(
-            semantic_scores[index]
-        )
+        if method == "rrf":
+            score = sum(
+                1 / (RRF_K + ranks[movie_id])
+                for ranks in (semantic_rank, keyword_rank)
+                if movie_id in ranks
+            )
+        else:
+            score = (
+                SEMANTIC_WEIGHT * min(max(semantic, 0.0), 1.0)
+                + KEYWORD_WEIGHT * min(max(keyword, 0.0), 1.0)
+            )
 
-        keyword_score = float(
-            keyword_scores[index]
-        )
-
-        if (
-            not np.isfinite(semantic_score)
-            or not np.isfinite(keyword_score)
-        ):
-            continue
-
-        # Keep positive cosine similarity only
-        semantic_relevance = np.clip(
-            semantic_score,
-            0.0,
-            1.0
-        )
-
-        keyword_relevance = np.clip(
-            keyword_score,
-            0.0,
-            1.0
-        )
-
-        # Weighted hybrid score
-        hybrid_score = (
-            SEMANTIC_WEIGHT * semantic_relevance
-            + KEYWORD_WEIGHT * keyword_relevance
-        )
-
-        movie = record.movie
+        movie = movies[movie_id]
 
         results.append({
             "id": movie.id,
             "title": movie.title,
             "overview": movie.overview,
-            "semantic_score": round(
-                semantic_score, 4
-            ),
-            "keyword_score": round(
-                keyword_score, 4
-            ),
-            "hybrid_score": round(
-                float(hybrid_score), 4
-            )
+            "semantic_score": round(semantic, 4),
+            "keyword_score": round(keyword, 4),
+            "hybrid_score": round(score, 6),
         })
 
-    # Step 7: Sort by hybrid relevance
     results.sort(
-        key=lambda item: item["hybrid_score"],
-        reverse=True
+        key=lambda item: (-item["hybrid_score"], item["id"])
     )
 
     return results[:limit]

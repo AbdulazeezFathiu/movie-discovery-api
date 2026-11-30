@@ -45,22 +45,20 @@ The project demonstrates how machine learning capabilities can be incorporated i
 
 Uses the pretrained `all-MiniLM-L6-v2` Sentence Transformer model to represent text as 384-dimensional embeddings.
 
-User queries are compared against stored movie embeddings using cosine similarity, enabling searches based on meaning rather than exact keyword matching.
+Movie embeddings are stored in a **pgvector** column with an **HNSW** index, so the nearest-neighbour search runs inside PostgreSQL instead of loading every vector into Python on each request.
 
 **Natural Language Search**
 
-Uses TF-IDF vectorization to retrieve movies based on textual relevance.
+Uses PostgreSQL full-text search (stemming, English stop words, title words weighted above plot words) on a generated, GIN-indexed `search_document` column.
 
 **Hybrid Search**
 
-Combines semantic similarity and TF-IDF keyword relevance using a weighted ranking strategy.
+Each retriever (pgvector and full-text search) returns its top 50 candidates from the database; both scores are then computed for every candidate and fused. Two ranking methods are available:
 
-The current implementation uses:
+- `weighted_sum` (default): 70% semantic similarity + 30% keyword relevance
+- `rrf`: Reciprocal Rank Fusion, which combines ranks instead of raw scores and needs no score calibration
 
-- 70% semantic similarity
-- 30% keyword relevance
-
-These weights are configurable and can be evaluated against retrieval-quality benchmarks.
+Select one with `?ranking=rrf`. The response reports the method and its parameters.
 
 **Mood-Based Recommendations**
 
@@ -107,13 +105,16 @@ Client / Postman / Swagger UI
        v              v
   PostgreSQL      AI Search Engine
        |              |
-       |        +-----+------+
-       |        |            |
-       |     ONNX Model   TF-IDF
-       |        |            |
-       |        +-----+------+
+       |        +-----+------------+
+       |        |                  |
+       |   ONNX query embedding    |
+       |        |                  |
+       |   pgvector HNSW      Full-text search
+       |   (top 50)           (GIN, top 50)
+       |        |                  |
+       |        +-----+------------+
        |              |
-       |       Hybrid Ranking
+       |   Hybrid ranking (weighted sum or RRF)
        |              |
        +------+-------+
               |
@@ -123,7 +124,7 @@ Client / Postman / Swagger UI
 
 Movie metadata is retrieved from TMDB and persisted in PostgreSQL.
 
-Movie embeddings are generated offline and stored in the database. At request time, the semantic search engine uses ONNX Runtime to encode the user query and compare it against the existing movie vectors.
+Movie embeddings are generated offline with the same ONNX model and stored in a pgvector column. At request time, ONNX Runtime encodes the user query and PostgreSQL returns the nearest movies from the HNSW index. No PyTorch is needed anywhere, including embedding generation.
 
 ## AI Inference Optimization
 
@@ -195,7 +196,7 @@ GET /api/movies/semantic-search/?q=space
 GET /api/movies/hybrid-search/?q=astronauts%20exploring%20distant%20planets
 ```
 
-Hybrid search combines semantic similarity with character n-gram TF-IDF keyword relevance.
+Hybrid search combines pgvector semantic similarity with PostgreSQL full-text keyword relevance. Add `&ranking=rrf` for Reciprocal Rank Fusion.
 
 The API returns semantic, keyword, and combined ranking scores for each result.
 
@@ -204,9 +205,9 @@ The API returns semantic, keyword, and combined ranking scores for each result.
 ### Prerequisites
 
 - Python 3.12
-- PostgreSQL
+- PostgreSQL 15 or later with the [pgvector](https://github.com/pgvector/pgvector) extension available (`brew install pgvector`, or the `pgvector/pgvector` Docker image). Render PostgreSQL supports it.
 - Git
-- A TMDB API access token
+- A TMDB API access token (optional: see the dataset option below)
 
 ### 1. Clone the repository
 
@@ -261,8 +262,16 @@ python manage.py migrate
 
 ### 6. Import movies
 
+From the TMDB API:
+
 ```bash
 python manage.py import_movies --pages 2
+```
+
+Or load the public TMDB 5000 dataset (about 4,800 movies with genres, cast and directors, no API key needed). Download it as JSON lines from Hugging Face ([AiresPucrs/tmdb-5000-movies](https://huggingface.co/datasets/AiresPucrs/tmdb-5000-movies)), then:
+
+```bash
+python manage.py load_tmdb_dataset path/to/tmdb5000.jsonl
 ```
 
 ### 7. Generate movie embeddings
@@ -271,7 +280,7 @@ python manage.py import_movies --pages 2
 python manage.py generate_embeddings
 ```
 
-Use `--force` when embeddings need to be regenerated after changing the movie representation.
+Only new or changed movies are embedded. Use `--force` when embeddings need to be regenerated after changing the movie representation. Embedding the full 4,800 movie catalogue takes about 70 seconds on a laptop CPU.
 
 ### 8. Start the development server
 
@@ -328,13 +337,13 @@ The application includes automated tests covering:
 - Personalized recommendations
 - Hybrid search
 
-Run the complete test suite:
+Run the complete test suite (needs PostgreSQL with pgvector):
 
 ```bash
 python manage.py test
 ```
 
-**Latest local test run: 44 tests completed successfully.**
+The suite also runs on every push with GitHub Actions, against PostgreSQL 16 with pgvector.
 
 AI tests use controlled embeddings and mocked model inference to verify ranking behavior without repeatedly loading heavyweight ML models.
 
@@ -364,7 +373,8 @@ Hosting resources may be limited, and services on free-tier infrastructure may e
 |---|---|
 | High AI inference memory usage | Replaced PyTorch inference with ONNX Runtime |
 | Repeated embedding generation | Persisted movie embeddings in PostgreSQL |
-| Semantic matching limitations | Implemented weighted semantic + TF-IDF hybrid ranking |
+| Semantic matching limitations | Implemented hybrid ranking (weighted sum and Reciprocal Rank Fusion) |
+| Search cost grew with the catalogue | Moved vector search to pgvector (HNSW) and keyword search to indexed PostgreSQL full-text search |
 | Unauthorized access | Added JWT authentication and endpoint permissions |
 | API discoverability | Integrated Swagger/OpenAPI documentation |
 | Regression prevention | Added automated API and recommendation tests |
@@ -377,7 +387,6 @@ Hosting resources may be limited, and services on free-tier infrastructure may e
 - Recommendation quality benchmarking
 - Redis caching
 - Background jobs for movie imports and embedding updates
-- More scalable vector similarity search
 - Monitoring and performance profiling
 
 ## Project Focus
